@@ -192,7 +192,7 @@ public sealed class NetworkDiagnostics
                 $"经 127.0.0.1:{context.MixedPort} HTTP 代理收到预期 HTTP 204；无直连回退。",
                 "仅证明此请求经 Mixed 入口可达；核心规则可能选择直连，不证明远端代理节点或所有网站可用。")
             : new("http", "Mixed HTTP 连通性", DiagnosticStatus.Failed,
-                $"经配置代理收到 HTTP {(int)response.StatusCode}，预期 204；无直连回退。", "检查核心、节点和路由规则，以及探测站点可达性。");
+                $"经配置代理收到 HTTP {(int)response.StatusCode}，预期 204；无直连回退。", "检查核心、节点和路由规则，以及探测站点可达性；不会直连回退。");
     }
 
     internal static HttpClientHandler CreateProxyHandler(int port) => new()
