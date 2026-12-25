@@ -563,8 +563,8 @@ public partial class ProxiesViewModel : ObservableObject
         try
         {
             var nodeTypes = AppServices.Settings.EffectiveNodes()
-                .GroupBy(n => n.Name, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.First().Type, StringComparer.Ordinal);
+                .GroupBy(n => n.Tag, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Protocol, StringComparer.Ordinal);
             foreach (var group in AppServices.Settings.EffectiveGroups())
             {
                 var isAuto = group.Type.Equals("urltest", StringComparison.OrdinalIgnoreCase)
