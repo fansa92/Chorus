@@ -50,7 +50,7 @@ public static class RoutingMerger
             var route = config["route"] as JsonObject ?? new JsonObject();
             config["route"] = route;
 
-            var (ruleSets, ruleSetTags) = MergeRuleSets(route, sub.RouteJson, outboundTags);
+            var (ruleSets, ruleSetTags) = MergeRuleSets(config, route, sub.RouteJson, outboundTags, settings.RuleSetDownloadViaProxy);
             var (rules, dropped) = MergeRules(route, sub.RouteJson, outboundTags, ruleSetTags);
             MergeFinal(route, sub.RouteJson, outboundTags);
 
@@ -87,9 +87,14 @@ public static class RoutingMerger
         return tags;
     }
 
-    /// <summary>规则集：只保留 tag 唯一、remote 有 url 的条目，download_detour 换成存在的出站。</summary>
+    /// <summary>
+    /// 规则集：只保留 tag 唯一、remote 有 url 的条目。
+    /// 旧字段 download_detour 在 sing-box 1.14 起废弃、1.15 启动直接 FATAL（check 却能过），
+    /// 必须转成 http_client：detour 指向代理组时内联 {"detour": 组}，直连则不写、走默认 http client。
+    /// </summary>
     private static (int Count, HashSet<string> Tags) MergeRuleSets(
-        JsonObject route, string? routeJson, HashSet<string> outboundTags)
+        JsonObject config, JsonObject route, string? routeJson,
+        HashSet<string> outboundTags, bool downloadViaProxy)
     {
         var kept = new List<JsonObject>();
         var tags = new HashSet<string>(StringComparer.Ordinal);
@@ -109,16 +114,42 @@ public static class RoutingMerger
 
                 if (GetString(copy, "download_detour") is { Length: > 0 } detour)
                 {
+                    copy.Remove("download_detour");
                     var normalized = NormalizeOutbound(detour);
-                    if (outboundTags.Contains(normalized)) copy["download_detour"] = normalized;
-                    else copy.Remove("download_detour"); // 指不到就交给默认出站，不让配置失败
+                    // 直连不写 detour（detour 到空 direct 出站核心会报错），走默认 http client；
+                    // 指向存在的代理组才内联 http_client；指不到的同样交给默认
+                    if (normalized != "direct" && outboundTags.Contains(normalized)
+                        && copy["http_client"] is null)
+                        copy["http_client"] = new JsonObject { ["detour"] = normalized };
                 }
                 kept.Add(copy);
             }
         }
 
         if (kept.Count > 0)
+        {
             route["rule_set"] = new JsonArray([.. kept.Select(x => (JsonNode)x)]);
+            // 没有显式 http client 时核心用「隐式默认」下载规则集，1.14 起废弃、1.15 启动 FATAL；
+            // 给一个无 detour（直连）的默认 client 兜底，带内联 http_client 的条目不受影响
+            if (kept.Any(x => (GetString(x, "type") ?? "remote")
+                    .Equals("remote", StringComparison.OrdinalIgnoreCase)))
+            {
+                // 经代理下载时默认 client 的 detour 指向内置选择组，并去掉各条目的
+                // 内联 http_client（内联优先于默认，不去掉就绕不过订阅写的直连）
+                var viaProxy = downloadViaProxy && outboundTags.Contains("🚀 节点选择");
+                if (viaProxy)
+                    foreach (var item in kept) item.Remove("http_client");
+                var client = new JsonObject { ["tag"] = "chorus-download" };
+                if (viaProxy) client["detour"] = "🚀 节点选择";
+                var clients = config["http_clients"] as JsonArray ?? new JsonArray();
+                clients = new JsonArray([.. clients
+                    .Where(c => c?["tag"]?.GetValue<string>() != "chorus-download")
+                    .Select(c => c?.DeepClone())]);
+                clients.Add(client);
+                config["http_clients"] = clients;
+                route["default_http_client"] = "chorus-download";
+            }
+        }
         return (kept.Count, tags);
     }
 

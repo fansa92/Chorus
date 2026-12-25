@@ -59,6 +59,7 @@ public sealed class SubscriptionEntryConverter : JsonConverter<SubscriptionEntry
                 entry.RouteJson = GetString(root, "routeJson");
                 entry.DnsJson = GetString(root, "dnsJson");
                 entry.ProvidersJson = GetString(root, "providersJson");
+                entry.ExtraTopLevelJson = GetString(root, "extraTopLevelJson");
                 if (TryGetProperty(root, "lastCheckOk", out var checkOkElement)
                     && (checkOkElement.ValueKind == JsonValueKind.True || checkOkElement.ValueKind == JsonValueKind.False))
                 {
@@ -112,6 +113,8 @@ public sealed class SubscriptionEntryConverter : JsonConverter<SubscriptionEntry
             writer.WriteString("dnsJson", dnsJson);
         if (value.ProvidersJson is { Length: > 0 } providersJson)
             writer.WriteString("providersJson", providersJson);
+        if (value.ExtraTopLevelJson is { Length: > 0 } extraTopLevelJson)
+            writer.WriteString("extraTopLevelJson", extraTopLevelJson);
         if (value.LastError is { } error)
             writer.WriteString("lastError", error);
         if (value.LastCheckOk is { } checkOk)

@@ -96,7 +96,7 @@ public class SubscriptionRoutingTests
 
 
     [Fact]
-    public void Merges_RuleSets_And_Normalizes_DownloadDetour()
+    public void Merges_RuleSets_And_Converts_DownloadDetour()
     {
         var config = Build();
         var sets = config["route"]?["rule_set"] as JsonArray ?? new JsonArray();
@@ -105,11 +105,34 @@ public class SubscriptionRoutingTests
         Assert.Equal(new[] { "youtube", "cn" }, sets.Select(x => x?["tag"]?.GetValue<string>()).ToArray());
 
         var youtube = sets.OfType<JsonObject>().First(x => x["tag"]!.GetValue<string>() == "youtube");
-        // 订阅里写的是大写 DIRECT，Chorus 生成的出站叫 direct
-        Assert.Equal("direct", youtube["download_detour"]?.GetValue<string>());
+        // download_detour 已废弃必须去掉；直连不写 http_client，走默认 client
+        Assert.Null(youtube["download_detour"]);
+        Assert.Null(youtube["http_client"]);
 
         var cn = sets.OfType<JsonObject>().First(x => x["tag"]!.GetValue<string>() == "cn");
-        Assert.Equal("🚀 节点选择", cn["download_detour"]?.GetValue<string>());
+        Assert.Null(cn["download_detour"]);
+        Assert.Equal("🚀 节点选择", cn["http_client"]?["detour"]?.GetValue<string>());
+
+        // 显式默认 http client，避免核心隐式默认废弃导致启动 FATAL
+        Assert.Equal("chorus-download",
+            config["route"]?["default_http_client"]?.GetValue<string>());
+        var clients = config["http_clients"] as JsonArray;
+        Assert.Equal("chorus-download", clients?[0]?["tag"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void RuleSet_Download_Via_Proxy_Uses_Selector_Detour()
+    {
+        var settings = SettingsWithRouting();
+        settings.RuleSetDownloadViaProxy = true;
+        var config = ConfigGenerator.Build(settings);
+
+        var clients = config["http_clients"] as JsonArray;
+        Assert.Equal("🚀 节点选择", clients?[0]?["detour"]?.GetValue<string>());
+
+        // 内联 http_client 会盖过默认 client，经代理时必须清掉
+        var sets = config["route"]?["rule_set"] as JsonArray ?? new JsonArray();
+        Assert.All(sets.OfType<JsonObject>(), x => Assert.Null(x["http_client"]));
     }
 
     [Fact]

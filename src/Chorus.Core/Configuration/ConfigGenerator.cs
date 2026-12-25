@@ -226,7 +226,20 @@ public static partial class ConfigGenerator
             {
                 if (JsonNode.Parse(sub.ProvidersJson) is JsonArray arr)
                     foreach (var item in arr)
-                        providers.Add(item?.DeepClone());
+                    {
+                        var copy = item?.DeepClone();
+                        // provider 的 download_detour 同样在 1.14 废弃、启动 FATAL，转 http_client
+                        if (copy is JsonObject po
+                            && po["download_detour"]?.GetValue<string>() is { Length: > 0 } detour)
+                        {
+                            po.Remove("download_detour");
+                            var normalized = detour.Equals("DIRECT", StringComparison.OrdinalIgnoreCase)
+                                ? "direct" : detour;
+                            if (normalized != "direct" && po["http_client"] is null)
+                                po["http_client"] = new JsonObject { ["detour"] = normalized };
+                        }
+                        providers.Add(copy);
+                    }
             }
             catch
             {
@@ -236,8 +249,17 @@ public static partial class ConfigGenerator
         if (providers.Count > 0)
             config["providers"] = providers;
 
+        // 订阅未知顶层段透传（http_clients 等），在路由合并前带入，
+        // RoutingMerger 追加 chorus-download 时会保留订阅自己的 http_clients
+        Customization.ApplyExtraTopLevel(config, settings);
+
         // 订阅自带的分流规则（规则集 / dns）在这里并入；引用不到的条目会被剔除
         var report = RoutingMerger.Apply(config, settings);
+
+        // 用户自定义层：规则（高于订阅）→ DNS → 覆写（最后，深合并覆盖一切）
+        Customization.ApplyCustomRules(config, settings);
+        Customization.ApplyCustomDns(config, settings);
+        Customization.ApplyOverride(config, settings);
         return (config, report);
     }
 

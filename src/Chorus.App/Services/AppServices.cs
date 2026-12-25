@@ -39,9 +39,14 @@ public static class AppServices
     public static ConnectionsViewModel ConnectionsVm { get; private set; } = null!;
     public static SettingsViewModel SettingsVm { get; private set; } = null!;
 
+    /// <summary>主窗口引用：文件选择器需要窗口句柄做 InitializeWithWindow。</summary>
+    public static Microsoft.UI.Xaml.Window? MainWindow { get; set; }
+
     public static void Initialize()
     {
         Settings = Store.Load();
+        // clash:// / sing-box:// 一键导入（已被其他客户端占用时不抢）
+        Chorus.Core.Interop.ProtocolRegistration.EnsureRegistered();
 
         // 出口 IP 归属地的本地段表：装载上次下载的完整表（没有就继续用内置精简表）
         GeoIpDataUpdater.TryLoadIntoLookup();

@@ -252,6 +252,22 @@
                     <Border Style="{StaticResource RowDividerStyle}" />
 
                     <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
+                          Tag="ruleSetProxy" Tapped="ToggleRow_Tapped"
+                          AutomationProperties.Name="规则集经代理下载">
+                        <StackPanel>
+                            <TextBlock Text="规则集经代理下载" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="远程规则集走「🚀 节点选择」下载；直连下不到规则集、核心冷启动失败时打开，重启核心后生效" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="RuleSetProxyToggle" Grid.Column="1"
+                                      OnContent="" OffContent="" MinWidth="0"
+                                      IsHitTestVisible="False" VerticalAlignment="Center"
+                                      IsOn="{x:Bind Vm.RuleSetDownloadViaProxy, Mode=TwoWay}" />
+                    </Grid>
+
+                    <Border Style="{StaticResource RowDividerStyle}" />
+
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
                           Tag="manual" Tapped="ManualRow_Tapped">
                         <StackPanel>
                             <TextBlock Text="手动添加的节点" Style="{StaticResource RowTitleStyle}" />
@@ -345,6 +361,65 @@
                                 Content="{x:Bind Vm.GeoIpUpdateLabel, Mode=OneWay}"
                                 IsEnabled="{x:Bind Vm.GeoIpUpdateEnabled, Mode=OneWay}"
                                 Command="{x:Bind Vm.UpdateGeoIpCommand}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== 高级：自定义组/规则/DNS/覆写/备份 ===== -->
+            <TextBlock Text="高级" Style="{StaticResource SectionHeaderStyle}" Margin="2,22,0,8" />
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
+                          Tapped="CustomGroupsRow_Tapped">
+                        <StackPanel>
+                            <TextBlock Text="自定义策略组" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="手动/自动/负载均衡组，成员支持节点名、组名、* 与通配符" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="1" Style="{StaticResource RowChevronStyle}" />
+                    </Grid>
+                    <Border Style="{StaticResource RowDividerStyle}" />
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
+                          Tapped="CustomRulesRow_Tapped">
+                        <StackPanel>
+                            <TextBlock Text="自定义规则" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="按进程 / 域名 / IP 段指定出站，优先级高于订阅规则" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="1" Style="{StaticResource RowChevronStyle}" />
+                    </Grid>
+                    <Border Style="{StaticResource RowDividerStyle}" />
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
+                          Tapped="CustomDnsRow_Tapped">
+                        <StackPanel>
+                            <TextBlock Text="自定义 DNS" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="增删 DNS 服务器并指定默认（final）服务器" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="1" Style="{StaticResource RowChevronStyle}" />
+                    </Grid>
+                    <Border Style="{StaticResource RowDividerStyle}" />
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto"
+                          Tapped="OverrideRow_Tapped">
+                        <StackPanel>
+                            <TextBlock Text="覆写配置" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="JSON 深合并到生成配置的最后一步，覆盖任意字段" />
+                        </StackPanel>
+                        <FontIcon Grid.Column="1" Style="{StaticResource RowChevronStyle}" />
+                    </Grid>
+                    <Border Style="{StaticResource RowDividerStyle}" />
+                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
+                        <StackPanel>
+                            <TextBlock Text="配置备份" Style="{StaticResource RowTitleStyle}" />
+                            <TextBlock Style="{StaticResource RowSubtitleStyle}"
+                                       Text="导出/导入全部配置（订阅、节点、自定义项），换机迁移用" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                    VerticalAlignment="Center">
+                            <Button Content="导出" Click="ExportButton_Click" />
+                            <Button Content="导入" Click="ImportButton_Click" />
+                        </StackPanel>
                     </Grid>
                 </StackPanel>
             </Border>

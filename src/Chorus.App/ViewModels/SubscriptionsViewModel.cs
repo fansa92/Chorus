@@ -347,6 +347,14 @@ public partial class SubscriptionsViewModel : ObservableObject
         OnPropertyChanged(nameof(CanUpdateAll));
     }
 
+    /// <summary>clash:// 深链导入：填入名称/链接后走普通添加流程。</summary>
+    public async Task AddFromDeepLinkAsync(string url, string? name)
+    {
+        NewUrl = url;
+        NewName = name ?? "";
+        await AddAsync();
+    }
+
     public async Task AddAsync()
     {
         if (IsBusy) return;
@@ -602,7 +610,7 @@ public partial class SubscriptionsViewModel : ObservableObject
     private static async Task<(bool Ok, string Message)> UpdateEntryAsync(SubscriptionEntry entry,
         CancellationToken ct = default)
     {
-        var previous = (entry.Nodes, entry.Groups, entry.RouteJson, entry.DnsJson, entry.ProvidersJson);
+        var previous = (entry.Nodes, entry.Groups, entry.RouteJson, entry.DnsJson, entry.ProvidersJson, entry.ExtraTopLevelJson);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         try
@@ -625,6 +633,7 @@ public partial class SubscriptionsViewModel : ObservableObject
                 RouteJson = routing?.RouteJson,
                 DnsJson = routing?.DnsJson,
                 ProvidersJson = routing?.ProvidersJson,
+                ExtraTopLevelJson = routing?.ExtraTopLevelJson,
             };
 
             // sing-box 自带 check 子命令：把这份订阅当作当前配置渲染一遍再校验，
@@ -639,6 +648,7 @@ public partial class SubscriptionsViewModel : ObservableObject
                 entry.RouteJson = previous.RouteJson;
                 entry.DnsJson = previous.DnsJson;
                 entry.ProvidersJson = previous.ProvidersJson;
+                entry.ExtraTopLevelJson = previous.ExtraTopLevelJson;
                 entry.LastError = "新配置未通过检查，已保留上一份可用配置。";
                 return (false, entry.LastError + "（" + report.Error + "）");
             }
@@ -650,6 +660,7 @@ public partial class SubscriptionsViewModel : ObservableObject
             entry.RouteJson = routing?.RouteJson;
             entry.DnsJson = routing?.DnsJson;
             entry.ProvidersJson = routing?.ProvidersJson;
+            entry.ExtraTopLevelJson = routing?.ExtraTopLevelJson;
             entry.LastUpdated = DateTimeOffset.Now;
             entry.LastError = errors.Count > 0 ? errors[0] : null;
             var detail = AppServices.Subscriptions.LastFetchDetail;

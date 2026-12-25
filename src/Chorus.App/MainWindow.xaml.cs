@@ -69,6 +69,13 @@ public sealed partial class MainWindow : Window
             Ui.Post(() => AppServices.DashboardVm.ShowHint(Loc.T("tray.proxyRestored")));
 
         Closed += (_, _) => AppServices.SubscriptionsVm.StopAutomaticUpdates();
+
+        // clash:// 深链：启动参数里带导入请求，或已运行期间第二实例写了待处理文件
+        var deepLink = Chorus.Core.Interop.DeepLink.ParseArgs(
+            Environment.GetCommandLineArgs().Skip(1));
+        if (deepLink is not null)
+            _ = ImportDeepLinkAsync(deepLink.Url, deepLink.Name);
+        Activated += (_, _) => ConsumePendingImport();
         AppWindow.Closing += (s, e) =>
         {
             if (!_exiting && AppServices.Settings.CloseToTray)
@@ -80,6 +87,38 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>--start：窗口起来后自动启动核心（等界面完成首帧，避免和布局抢 UI 线程）。</summary>
+    private async Task ImportDeepLinkAsync(string url, string? name)
+    {
+        try
+        {
+            await Task.Delay(500);
+            ShowWindow();
+            await AppServices.SubscriptionsVm.AddFromDeepLinkAsync(url, name);
+        }
+        catch (Exception ex)
+        {
+            AppServices.DashboardVm.StatusText = "深链导入失败：" + ex.Message;
+        }
+    }
+
+    private void ConsumePendingImport()
+    {
+        try
+        {
+            var path = Path.Combine(AppServices.DataDir, "pending-import.txt");
+            if (!File.Exists(path)) return;
+            var lines = File.ReadAllLines(path);
+            File.Delete(path);
+            if (lines.Length > 0 && lines[0].Trim().Length > 0)
+                _ = ImportDeepLinkAsync(
+                    lines[0].Trim(), lines.Length > 1 ? lines[1].Trim() : null);
+        }
+        catch
+        {
+            // 待处理文件损坏就忽略
+        }
+    }
+
     private async Task StartCoreOnLaunchAsync()
     {
         try

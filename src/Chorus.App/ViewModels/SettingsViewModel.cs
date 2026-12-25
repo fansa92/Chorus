@@ -28,6 +28,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _logLevel = "info";
     [ObservableProperty] private string _subscriptionUserAgent = SubscriptionService.DefaultUserAgent;
     [ObservableProperty] private bool _applySubscriptionRouting = true;
+    [ObservableProperty] private bool _ruleSetDownloadViaProxy;
     [ObservableProperty] private bool _enableIPv6 = true;
     [ObservableProperty] private string _theme = "system";
     [ObservableProperty] private string _language = "system";
@@ -185,6 +186,7 @@ public partial class SettingsViewModel : ObservableObject
         LogLevel = settings.LogLevel;
         SubscriptionUserAgent = settings.SubscriptionUserAgent;
         ApplySubscriptionRouting = settings.ApplySubscriptionRouting;
+        RuleSetDownloadViaProxy = settings.RuleSetDownloadViaProxy;
         EnableIPv6 = settings.EnableIPv6;
         Theme = string.IsNullOrWhiteSpace(settings.Theme) ? "system" : settings.Theme;
         Language = string.IsNullOrWhiteSpace(settings.Language) ? "system" : settings.Language;
@@ -241,6 +243,12 @@ public partial class SettingsViewModel : ObservableObject
     {
         if (_suppress) return;
         Apply(settings => settings.ApplySubscriptionRouting = value);
+    }
+
+    partial void OnRuleSetDownloadViaProxyChanged(bool value)
+    {
+        if (_suppress) return;
+        Apply(settings => settings.RuleSetDownloadViaProxy = value);
     }
 
     partial void OnCloseToTrayChanged(bool value)

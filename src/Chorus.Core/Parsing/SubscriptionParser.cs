@@ -101,8 +101,28 @@ public static class SubscriptionParser
                         remote.Add(po.DeepClone());
                 if (remote.Count > 0) providersJson = remote.ToJsonString();
             }
-            if (routeJson is null && dnsJson is null && providersJson is null) return null;
-            return new SubscriptionRouting(routeJson, dnsJson, providersJson);
+            // 未知顶层段透传：http_clients / certificate_providers / services / 额外 inbounds
+            string? extraJson = null;
+            var extra = new JsonObject();
+            foreach (var key in new[] { "http_clients", "certificate_providers", "services" })
+                if (root[key] is JsonArray arr && arr.Count > 0)
+                    extra[key] = arr.DeepClone();
+            if (root["inbounds"] is JsonArray inbounds)
+            {
+                var kept = new JsonArray();
+                foreach (var item in inbounds.OfType<JsonObject>())
+                {
+                    var type = GetString(item, "type") ?? "";
+                    if (type is "mixed" or "tun") continue; // Chorus 自己生成，避免冲突
+                    kept.Add(item.DeepClone());
+                }
+                if (kept.Count > 0) extra["inbounds"] = kept;
+            }
+            if (extra.Count > 0) extraJson = extra.ToJsonString();
+
+            if (routeJson is null && dnsJson is null && providersJson is null && extraJson is null)
+                return null;
+            return new SubscriptionRouting(routeJson, dnsJson, providersJson, extraJson);
         }
         catch
         {

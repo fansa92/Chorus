@@ -26,6 +26,27 @@ public partial class App : Application
         {
             _singleInstanceMutex.Dispose();
             _singleInstanceMutex = null;
+            // 第二个实例（深链点击拉起）：把导入请求写进待处理文件，
+            // 已运行的实例在窗口激活时消费，自己直接退出
+            var request = Chorus.Core.Interop.DeepLink.ParseArgs(
+                Environment.GetCommandLineArgs().Skip(1));
+            if (request is not null)
+            {
+                try
+                {
+                    var dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Chorus");
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(
+                        Path.Combine(dir, "pending-import.txt"),
+                        request.Url + "\n" + (request.Name ?? ""));
+                }
+                catch
+                {
+                    // 写不进去就放弃这次导入
+                }
+            }
         }
     }
 
@@ -48,6 +69,7 @@ public partial class App : Application
             Loc.SetLanguage(AppServices.Settings.Language);
 
             _window = new MainWindow();
+            AppServices.MainWindow = _window;
             _window.Activate();
             AppServices.SubscriptionsVm.StartAutomaticUpdates();
         }

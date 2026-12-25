@@ -55,6 +55,27 @@ public sealed class ProxyGroup
     public string? Strategy { get; set; }
 }
 
+/// <summary>用户自定义路由规则：按进程/域名/IP 段指定出站，优先级高于订阅规则。</summary>
+public sealed class CustomRule
+{
+    /// <summary>process / domain / domain_suffix / domain_keyword / ip_cidr</summary>
+    public string Kind { get; set; } = "domain_suffix";
+    public string Value { get; set; } = "";
+    /// <summary>出站名（策略组名 / 节点名 / DIRECT / REJECT）。</summary>
+    public string Outbound { get; set; } = "DIRECT";
+}
+
+/// <summary>用户自定义 DNS 服务器（sing-box 1.12+ type+server 格式）。</summary>
+public sealed class CustomDnsServer
+{
+    /// <summary>udp / tcp / tls / https / quic / local / fakeip 等。</summary>
+    public string Type { get; set; } = "https";
+    public string Tag { get; set; } = "";
+    public string Server { get; set; } = "";
+    /// <summary>经哪个出站查询；空或 direct 表示直连。</summary>
+    public string? Detour { get; set; }
+}
+
 public sealed class Profile
 {
     /// <summary>手动添加的节点（设置页粘贴分享链接导入）。</summary>
@@ -82,6 +103,9 @@ public sealed class SubscriptionEntry
 
     /// <summary>订阅自带的 remote/local providers 原始 JSON 数组（reF1nd 订阅 Provider），原样透传。</summary>
     public string? ProvidersJson { get; set; }
+
+    /// <summary>订阅未知顶层段原始 JSON（http_clients/certificate_providers/services/额外 inbounds），原样透传。</summary>
+    public string? ExtraTopLevelJson { get; set; }
 
     public DateTimeOffset? LastUpdated { get; set; }
     public DateTimeOffset? LastUpdateAttempt { get; set; }
@@ -144,6 +168,25 @@ public sealed class AppSettings
     /// 默认开启：订阅转换服务给的规则集才是真正的分流依据。
     /// </summary>
     public bool ApplySubscriptionRouting { get; set; } = true;
+
+    /// <summary>
+    /// 远程规则集是否经代理（🚀 节点选择）下载。默认直连；规则集源站
+    /// （如 raw.githubusercontent.com）直连不通时打开，冷启动才不会卡在下载上。
+    /// 改这个值需要重启核心。
+    /// </summary>
+    public bool RuleSetDownloadViaProxy { get; set; }
+
+    /// <summary>用户自定义路由规则（进程/域名/IP 段），优先级高于订阅规则。</summary>
+    public List<CustomRule> CustomRules { get; set; } = [];
+
+    /// <summary>用户自定义 DNS 服务器，按 tag 覆盖/追加到生成配置。</summary>
+    public List<CustomDnsServer> CustomDnsServers { get; set; } = [];
+
+    /// <summary>自定义 DNS final（服务器 tag）；空表示不改。</summary>
+    public string? CustomDnsFinal { get; set; }
+
+    /// <summary>覆写配置 JSON：生成最后一步深合并覆盖（对象递归、数组整体替换）。</summary>
+    public string? OverrideJson { get; set; }
 
     /// <summary>
     /// 是否启用 IPv6。对应 sing-box 的 dns.strategy：

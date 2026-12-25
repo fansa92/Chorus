@@ -32,6 +32,7 @@ public sealed partial class SettingsPage : Page
             "tun" => TunToggle,
             "ipv6" => Ipv6Toggle,
             "routing" => RoutingToggle,
+            "ruleSetProxy" => RuleSetProxyToggle,
             "closeToTray" => CloseToTrayToggle,
             "autoStart" => AutoStartToggle,
             "geoIp" => GeoIpToggle,
@@ -167,6 +168,171 @@ public sealed partial class SettingsPage : Page
     }
 
     private void Message_Closed(InfoBar sender, InfoBarClosedEventArgs args) => Vm.DismissMessage();
+
+    // ---- 高级：自定义策略组 / 规则 / DNS / 覆写 / 备份 ----
+    // 列表类编辑用「每行一条、| 分隔」的文本形式：简单、能粘贴、校验在保存时做。
+
+    private async Task<string?> PromptLinesAsync(string title, string hint, string initial)
+    {
+        var box = new TextBox
+        {
+            AcceptsReturn = true,
+            Height = 220,
+            TextWrapping = TextWrapping.NoWrap,
+            Text = initial,
+            FontFamily = new FontFamily("Consolas"),
+        };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 520 };
+        panel.Children.Add(Hint(hint));
+        panel.Children.Add(box);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = title,
+            Content = panel,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text : null;
+    }
+
+    private static IEnumerable<string[]> ParseLines(string text) =>
+        text.Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .Select(l => l.Split('|').Select(p => p.Trim()).ToArray());
+
+    private void SaveSettings() => AppServices.Store.Save(AppServices.Settings);
+
+    private async void CustomGroupsRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        var settings = AppServices.Settings;
+        var initial = string.Join("\n", settings.Profile.Groups.Select(g =>
+            $"{g.Name} | {g.Type} | {string.Join(", ", g.Members)}"));
+        var text = await PromptLinesAsync(
+            "自定义策略组",
+            "每行一组：名称 | 类型(selector/urltest/loadbalance) | 成员（逗号分隔，支持节点名、组名、*、*香港* 通配）。重启核心后生效。",
+            initial);
+        if (text is null) return;
+        settings.Profile.Groups = ParseLines(text)
+            .Where(p => p.Length >= 2 && p[0].Length > 0)
+            .Select(p => new Chorus.Core.Models.ProxyGroup
+            {
+                Name = p[0],
+                Type = p[1].ToLowerInvariant() is "urltest" or "loadbalance" ? p[1].ToLowerInvariant() : "selector",
+                Members = p.Length > 2
+                    ? p[2].Split(',').Select(m => m.Trim()).Where(m => m.Length > 0).ToList()
+                    : [],
+            })
+            .ToList();
+        SaveSettings();
+    }
+
+    private async void CustomRulesRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        var settings = AppServices.Settings;
+        var initial = string.Join("\n", settings.CustomRules.Select(r =>
+            $"{r.Kind} | {r.Value} | {r.Outbound}"));
+        var text = await PromptLinesAsync(
+            "自定义规则",
+            "每行一条：类型 | 值 | 出站。类型：process（进程名）/ domain / domain_suffix / domain_keyword / ip_cidr；出站填策略组名、节点名、DIRECT 或 REJECT。优先级高于订阅规则，重启核心后生效。",
+            initial);
+        if (text is null) return;
+        settings.CustomRules = ParseLines(text)
+            .Where(p => p.Length >= 3)
+            .Select(p => new Chorus.Core.Models.CustomRule
+            {
+                Kind = p[0].ToLowerInvariant(),
+                Value = p[1],
+                Outbound = p[2],
+            })
+            .ToList();
+        SaveSettings();
+    }
+
+    private async void CustomDnsRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        var settings = AppServices.Settings;
+        var lines = settings.CustomDnsServers.Select(s =>
+            $"{s.Tag} | {s.Type} | {s.Server} | {s.Detour ?? ""}");
+        var initial = string.Join("\n", lines)
+            + (string.IsNullOrWhiteSpace(settings.CustomDnsFinal)
+                ? ""
+                : $"\nfinal | {settings.CustomDnsFinal}");
+        var text = await PromptLinesAsync(
+            "自定义 DNS",
+            "每行一个服务器：标签 | 类型(https/tls/udp/tcp/local) | 服务器地址 | 出站（留空直连）。同标签覆盖内置服务器；另起一行写 final | 标签 指定默认服务器。重启核心后生效。",
+            initial);
+        if (text is null) return;
+        var servers = new List<Chorus.Core.Models.CustomDnsServer>();
+        string? final = null;
+        foreach (var p in ParseLines(text))
+        {
+            if (p[0].Equals("final", StringComparison.OrdinalIgnoreCase) && p.Length >= 2)
+                final = p[1];
+            else if (p.Length >= 3)
+                servers.Add(new Chorus.Core.Models.CustomDnsServer
+                {
+                    Tag = p[0],
+                    Type = p[1].ToLowerInvariant(),
+                    Server = p[2],
+                    Detour = p.Length > 3 && p[3].Length > 0 ? p[3] : null,
+                });
+        }
+        settings.CustomDnsServers = servers;
+        settings.CustomDnsFinal = final;
+        SaveSettings();
+    }
+
+    private async void OverrideRow_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        var settings = AppServices.Settings;
+        var text = await PromptLinesAsync(
+            "覆写配置",
+            "JSON 对象，生成配置的最后一步深合并（对象递归合并，数组/标量整体替换）。例如 {\"log\":{\"level\":\"debug\"}}。留空表示不用覆写。重启核心后生效。",
+            settings.OverrideJson ?? "");
+        if (text is null) return;
+        settings.OverrideJson = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        SaveSettings();
+    }
+
+    private async void ExportButton_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new Windows.Storage.Pickers.FileSavePicker
+        {
+            SuggestedFileName = "chorus-backup",
+            DefaultFileExtension = ".json",
+        };
+        picker.FileTypeChoices.Add("JSON", [".json"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(AppServices.MainWindow!));
+        var file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+        AppServices.Store.ExportTo(file.Path, AppServices.Settings);
+    }
+
+    private async void ImportButton_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".json");
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(AppServices.MainWindow!));
+        var file = await picker.PickSingleFileAsync();
+        if (file is null) return;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "导入配置",
+            Content = "导入会覆盖当前全部配置（订阅、节点、自定义项），导入后需要重启应用。继续吗？",
+            PrimaryButtonText = "导入并退出",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        AppServices.Store.ImportFrom(file.Path);
+        Application.Current.Exit();
+    }
 
     private static TextBlock Hint(string text) => new()
     {

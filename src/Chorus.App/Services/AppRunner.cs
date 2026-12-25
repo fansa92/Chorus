@@ -14,6 +14,9 @@ public sealed partial class AppRunner
     private CancellationTokenSource? _trafficCts;
     private bool _coreHandlersAttached;
     private bool _stopRequested;
+    private readonly CoreRestartPolicy _restartPolicy = new();
+    private CancellationTokenSource? _restartCts;
+    private string? _lastFatal;
 
     public bool IsRunning { get; private set; }
 
@@ -22,13 +25,22 @@ public sealed partial class AppRunner
     public event Action<TrafficSample>? TrafficUpdated;
     public event Action<LogEntry>? LogReceived;
 
-    public async Task StartAsync()
+    public Task StartAsync() => StartAsync(manual: true);
+
+    private async Task StartAsync(bool manual)
     {
         await _gate.WaitAsync();
         try
         {
             if (IsRunning) return;
+            if (manual)
+            {
+                // 手动启动清掉之前的失败计数，并取消待执行的自动重启
+                _restartPolicy.Reset();
+                _restartCts?.Cancel();
+            }
             _stopRequested = false;
+            _lastFatal = null;
             StatusTextChanged?.Invoke("正在启动…");
 
             var settings = AppServices.Settings;
@@ -65,6 +77,7 @@ public sealed partial class AppRunner
                 SafeDisableProxyOnExit(() => SystemProxyManager.Enable(settings.MixedPort));
 
             IsRunning = true;
+            _restartPolicy.OnStarted(DateTimeOffset.Now);
             StatusChanged?.Invoke(true);
             StatusTextChanged?.Invoke("运行中");
             Log("INFO", "核心已启动。");
@@ -86,6 +99,8 @@ public sealed partial class AppRunner
         await _gate.WaitAsync();
         try
         {
+            _restartCts?.Cancel();
+            _restartPolicy.Reset();
             if (!IsRunning) return;
             _stopRequested = true;
             StatusTextChanged?.Invoke("正在停止…");
@@ -153,6 +168,11 @@ public sealed partial class AppRunner
         // 核心输出带 ANSI 颜色与时间戳前缀，先规整再算级别
         var parsed = CoreLogParser.Parse(line);
         var level = parsed.Level.Length > 0 ? parsed.Level : "LOG";
+        if (level.Equals("FATAL", StringComparison.OrdinalIgnoreCase)
+            && parsed.Message.Length > 0)
+            _lastFatal = parsed.Message.Length > 200
+                ? parsed.Message[..200] + "…"
+                : parsed.Message;
         LogReceived?.Invoke(new LogEntry(DateTimeOffset.Now, level, line));
     }
 
@@ -172,8 +192,42 @@ public sealed partial class AppRunner
 
         IsRunning = false;
         StatusChanged?.Invoke(false);
-        StatusTextChanged?.Invoke($"核心已退出（代码 {code ?? -1}）");
-        Log("WARN", $"核心进程异常退出，退出代码 {code ?? -1}");
+        var reason = _lastFatal is { Length: > 0 } fatal
+            ? fatal
+            : $"退出代码 {code ?? -1}";
+        Log("WARN", $"核心进程异常退出（代码 {code ?? -1}）：{reason}");
+
+        if (_restartPolicy.TryScheduleRestart(
+                DateTimeOffset.Now, out var delay, out var attempt))
+        {
+            StatusTextChanged?.Invoke(
+                $"核心异常退出，{delay.TotalSeconds:0} 秒后自动重启（第 {attempt}/{CoreRestartPolicy.MaxAttempts} 次）：{reason}");
+            _restartCts?.Cancel();
+            _restartCts = new CancellationTokenSource();
+            _ = RestartAfterAsync(delay, _restartCts.Token);
+        }
+        else
+        {
+            StatusTextChanged?.Invoke(
+                $"核心已退出，自动重启 {CoreRestartPolicy.MaxAttempts} 次仍失败：{reason}");
+        }
+    }
+
+    private async Task RestartAfterAsync(TimeSpan delay, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(delay, ct);
+            await StartAsync(manual: false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户手动停止/启动，取消这次自动重启
+        }
+        catch (Exception ex)
+        {
+            Log("ERROR", "自动重启失败：" + ex.Message);
+        }
     }
 
     private void Log(string level, string message) =>
