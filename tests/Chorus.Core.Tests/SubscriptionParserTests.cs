@@ -91,7 +91,7 @@ public class SubscriptionParserTests
     }
 
     [Fact]
-    public void SingBox_Json_Unsupported_Type_Is_Skipped_With_Error()
+    public void SingBox_Json_Unknown_Type_Is_Preserved_Raw()
     {
         const string content = """
             {
@@ -104,9 +104,12 @@ public class SubscriptionParserTests
 
         var (nodes, errors) = SubscriptionParser.Parse(content);
 
-        var node = Assert.Single(nodes);
-        Assert.Equal("anytls", node.Protocol);
-        Assert.Contains(errors, e => e.Contains("tuic"));
+        // 字段模型未覆盖的类型（tuic 等）以原始 JSON 保留，生成时原样渲染
+        Assert.Empty(errors);
+        Assert.Equal(2, nodes.Count);
+        var raw = Assert.Single(nodes, n => n.Protocol == "tuic");
+        Assert.NotNull(raw.RawJson);
+        Assert.Contains(nodes, n => n.Protocol == "anytls");
     }
 
     [Fact]
