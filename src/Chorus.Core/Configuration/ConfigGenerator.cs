@@ -542,7 +542,7 @@ public static partial class ConfigGenerator
         var url = group?.Url is { Length: > 0 } u
             && (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                 || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-            ? u : "https://www.gstatic.com/generate_204";
+            ? u : "http://www.gstatic.com/generate_204";
         var interval = group?.Interval is { Length: > 0 } iv && GoDurationRegex().IsMatch(iv)
             ? iv : "3m";
         return new JsonObject

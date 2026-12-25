@@ -133,7 +133,7 @@ public sealed class ClashApiClient
     public async Task<int?> GetDelayAsync(string name, CancellationToken ct = default)
     {
         var path = "/proxies/" + Uri.EscapeDataString(name) +
-                   "/delay?timeout=5000&url=" + Uri.EscapeDataString("https://www.gstatic.com/generate_204");
+                   "/delay?timeout=10000&url=" + Uri.EscapeDataString("http://www.gstatic.com/generate_204");
         using var req = CreateRequest(HttpMethod.Get, path);
         using var resp = await _http.SendAsync(req, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
