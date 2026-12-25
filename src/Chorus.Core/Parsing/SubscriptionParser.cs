@@ -90,8 +90,19 @@ public static class SubscriptionParser
             }
 
             var dnsJson = (root["dns"] as JsonObject)?.ToJsonString();
-            if (routeJson is null && dnsJson is null) return null;
-            return new SubscriptionRouting(routeJson, dnsJson);
+            // remote/local provider 原样透传（inline 的节点已在解析阶段展开为普通节点）
+            string? providersJson = null;
+            if (root["providers"] is JsonArray providers)
+            {
+                var remote = new JsonArray();
+                foreach (var item in providers)
+                    if (item is JsonObject po
+                        && GetString(po, "type")?.ToLowerInvariant() is "remote" or "local")
+                        remote.Add(po.DeepClone());
+                if (remote.Count > 0) providersJson = remote.ToJsonString();
+            }
+            if (routeJson is null && dnsJson is null && providersJson is null) return null;
+            return new SubscriptionRouting(routeJson, dnsJson, providersJson);
         }
         catch
         {
@@ -100,7 +111,11 @@ public static class SubscriptionParser
         }
     }
 
-    /// <summary>解析 sing-box JSON 订阅：提取节点与策略组。功能性出站（direct/block/dns）忽略。</summary>
+    /// <summary>
+    /// 解析 sing-box JSON 订阅：提取节点与策略组。功能性出站（direct/block/dns）忽略。
+    /// 顶层 outbounds / endpoints、inline provider 里的 outbounds / endpoints 都会展开；
+    /// 字段模型覆盖不了的协议（masque/openvpn/openconnect/ikev2/socks 等）以原始 JSON 保留。
+    /// </summary>
     public static (List<NodeEntry> Nodes, List<ProxyGroup> Groups, List<string> Errors) ParseSingBoxJsonWithGroups(string content)
     {
         var nodes = new List<NodeEntry>();
@@ -109,35 +124,34 @@ public static class SubscriptionParser
         try
         {
             var root = JsonNode.Parse(content);
-            var outbounds = root switch
+            if (root is JsonArray arr)
             {
-                JsonObject obj => obj["outbounds"] as JsonArray,
-                JsonArray arr => arr,
-                _ => null,
-            };
-            if (outbounds is null)
+                CollectOutbounds(arr, nodes, groups, errors);
+            }
+            else if (root is JsonObject obj)
+            {
+                if (obj["outbounds"] is JsonArray outbounds)
+                    CollectOutbounds(outbounds, nodes, groups, errors);
+                if (obj["endpoints"] is JsonArray endpoints)
+                    CollectEndpoints(endpoints, nodes);
+                if (obj["providers"] is JsonArray providers)
+                {
+                    foreach (var item in providers)
+                    {
+                        if (item is not JsonObject provider) continue;
+                        if (GetString(provider, "type")?.ToLowerInvariant() != "inline") continue;
+                        if (provider["outbounds"] is JsonArray pOut)
+                            CollectOutbounds(pOut, nodes, groups, errors);
+                        if (provider["endpoints"] is JsonArray pEnd)
+                            CollectEndpoints(pEnd, nodes);
+                    }
+                }
+                if (nodes.Count == 0 && groups.Count == 0)
+                    errors.Add("JSON 中没有可用的 outbounds / endpoints / providers 节点");
+            }
+            else
             {
                 errors.Add("JSON 中没有 outbounds 数组");
-                return (nodes, groups, errors);
-            }
-            foreach (var item in outbounds)
-            {
-                if (item is not JsonObject outbound) continue;
-                var type = GetString(outbound, "type")?.ToLowerInvariant();
-                // 功能性出站（直连/拦截/DNS）忽略；selector/urltest 提取为策略组
-                if (type is "direct" or "block" or "dns") continue;
-                if (type is "selector" or "urltest" or "fallback")
-                {
-                    if (FromGroup(outbound, type) is { } group)
-                        groups.Add(group);
-                    continue;
-                }
-                if (!IsSupportedProxyType(type))
-                {
-                    errors.Add($"不支持的出站类型：{type ?? "?"}（{GetString(outbound, "tag") ?? "未命名"}，已跳过）");
-                    continue;
-                }
-                if (FromOutbound(outbound) is { } node) nodes.Add(node);
             }
         }
         catch (Exception ex)
@@ -145,6 +159,63 @@ public static class SubscriptionParser
             errors.Add("解析 sing-box JSON 失败：" + ex.Message);
         }
         return (nodes, groups, errors);
+    }
+
+    private static void CollectOutbounds(
+        JsonArray outbounds, List<NodeEntry> nodes, List<ProxyGroup> groups, List<string> errors)
+    {
+        foreach (var item in outbounds)
+        {
+            if (item is not JsonObject outbound) continue;
+            var type = GetString(outbound, "type")?.ToLowerInvariant();
+            if (type is "direct" or "block" or "dns") continue;
+            if (type is "selector" or "urltest" or "fallback" or "loadbalance")
+            {
+                if (FromGroup(outbound, type) is { } group)
+                    groups.Add(group);
+                continue;
+            }
+            if (IsSupportedProxyType(type) && FromOutbound(outbound) is { } node)
+            {
+                nodes.Add(node);
+                continue;
+            }
+            // 其余协议（socks/http/shadowtls/naive 等）原样保留，交给核心校验
+            if (FromRaw(outbound, isEndpoint: false) is { } raw)
+                nodes.Add(raw);
+            else
+                errors.Add($"不支持的出站类型：{type ?? "?"}（{GetString(outbound, "tag") ?? "未命名"}，已跳过）");
+        }
+    }
+
+    private static void CollectEndpoints(JsonArray endpoints, List<NodeEntry> nodes)
+    {
+        foreach (var item in endpoints)
+        {
+            if (item is not JsonObject endpoint) continue;
+            if (FromRaw(endpoint, isEndpoint: true) is { } raw)
+                nodes.Add(raw);
+        }
+    }
+
+    /// <summary>把原生 outbound/endpoint 原样存为节点（渲染时 DeepClone 并同步 tag）。</summary>
+    private static NodeEntry? FromRaw(JsonObject o, bool isEndpoint)
+    {
+        var type = GetString(o, "type")?.ToLowerInvariant();
+        var tag = GetString(o, "tag");
+        if (string.IsNullOrWhiteSpace(type) || string.IsNullOrWhiteSpace(tag)) return null;
+        var server = GetString(o, "server") ?? "";
+        var port = 0;
+        if (o["server_port"] is JsonValue pv) pv.TryGetValue<int>(out port);
+        return new NodeEntry
+        {
+            Protocol = type,
+            Tag = tag,
+            Server = server,
+            ServerPort = port,
+            RawJson = o.ToJsonString(),
+            IsEndpoint = isEndpoint,
+        };
     }
 
     /// <summary>从 selector/urltest 出站提取策略组。成员列表原样保留，由 ConfigGenerator 负责解析引用。</summary>
@@ -159,11 +230,20 @@ public static class SubscriptionParser
         {
             Name = name,
             // 渲染层只有 selector / urltest 两种：fallback 归到 urltest（自动挑可用节点）
-            Type = type == "selector" ? "selector" : "urltest",
+            Type = type switch
+            {
+                "selector" => "selector",
+                "loadbalance" => "loadbalance",
+                _ => "urltest",
+            },
             Members = members,
             Default = GetString(o, "default"),
             Url = GetString(o, "url"),
             Interval = GetString(o, "interval"),
+            Include = GetString(o, "include"),
+            Exclude = GetString(o, "exclude"),
+            UseAllProviders = GetBool(o, "use_all_providers"),
+            Strategy = GetString(o, "strategy"),
         };
     }
 

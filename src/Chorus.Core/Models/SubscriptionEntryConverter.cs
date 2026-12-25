@@ -58,6 +58,7 @@ public sealed class SubscriptionEntryConverter : JsonConverter<SubscriptionEntry
                 // 规则页与生成配置都会退回「只有内置两条模式规则」
                 entry.RouteJson = GetString(root, "routeJson");
                 entry.DnsJson = GetString(root, "dnsJson");
+                entry.ProvidersJson = GetString(root, "providersJson");
                 if (TryGetProperty(root, "lastCheckOk", out var checkOkElement)
                     && (checkOkElement.ValueKind == JsonValueKind.True || checkOkElement.ValueKind == JsonValueKind.False))
                 {
@@ -109,6 +110,8 @@ public sealed class SubscriptionEntryConverter : JsonConverter<SubscriptionEntry
             writer.WriteString("routeJson", routeJson);
         if (value.DnsJson is { Length: > 0 } dnsJson)
             writer.WriteString("dnsJson", dnsJson);
+        if (value.ProvidersJson is { Length: > 0 } providersJson)
+            writer.WriteString("providersJson", providersJson);
         if (value.LastError is { } error)
             writer.WriteString("lastError", error);
         if (value.LastCheckOk is { } checkOk)

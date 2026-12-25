@@ -602,7 +602,7 @@ public partial class SubscriptionsViewModel : ObservableObject
     private static async Task<(bool Ok, string Message)> UpdateEntryAsync(SubscriptionEntry entry,
         CancellationToken ct = default)
     {
-        var previous = (entry.Nodes, entry.Groups, entry.RouteJson, entry.DnsJson);
+        var previous = (entry.Nodes, entry.Groups, entry.RouteJson, entry.DnsJson, entry.ProvidersJson);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         try
@@ -624,6 +624,7 @@ public partial class SubscriptionsViewModel : ObservableObject
                 Groups = groups,
                 RouteJson = routing?.RouteJson,
                 DnsJson = routing?.DnsJson,
+                ProvidersJson = routing?.ProvidersJson,
             };
 
             // sing-box 自带 check 子命令：把这份订阅当作当前配置渲染一遍再校验，
@@ -637,6 +638,7 @@ public partial class SubscriptionsViewModel : ObservableObject
                 entry.Groups = previous.Groups;
                 entry.RouteJson = previous.RouteJson;
                 entry.DnsJson = previous.DnsJson;
+                entry.ProvidersJson = previous.ProvidersJson;
                 entry.LastError = "新配置未通过检查，已保留上一份可用配置。";
                 return (false, entry.LastError + "（" + report.Error + "）");
             }
@@ -647,6 +649,7 @@ public partial class SubscriptionsViewModel : ObservableObject
             // 也决定生成配置时能不能把规则集合并进去
             entry.RouteJson = routing?.RouteJson;
             entry.DnsJson = routing?.DnsJson;
+            entry.ProvidersJson = routing?.ProvidersJson;
             entry.LastUpdated = DateTimeOffset.Now;
             entry.LastError = errors.Count > 0 ? errors[0] : null;
             var detail = AppServices.Subscriptions.LastFetchDetail;

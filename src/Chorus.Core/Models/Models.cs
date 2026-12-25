@@ -25,6 +25,11 @@ public sealed class NodeEntry
     public string? RealityPublicKey { get; set; }
     public string? RealityShortId { get; set; }
     public string? ObfsPassword { get; set; }
+    /// <summary>sing-box 原生节点（outbound/endpoint）的原始 JSON。非空时原样渲染，
+    /// 用于 Chorus 字段模型覆盖不了的协议（masque/openvpn/openconnect/ikev2/socks 等）。</summary>
+    public string? RawJson { get; set; }
+    /// <summary>RawJson 是 endpoint（渲染到 endpoints 数组）还是 outbound。</summary>
+    public bool IsEndpoint { get; set; }
 }
 
 /// <summary>用户自定义策略组。Members 支持：精确节点名、精确组名（嵌套）、"*"（全部节点）、通配符（如 *香港*）。</summary>
@@ -40,6 +45,14 @@ public sealed class ProxyGroup
     public string? Url { get; set; }
     /// <summary>urltest 的测速间隔（订阅配置里的 interval 字段，如 "3m"）。</summary>
     public string? Interval { get; set; }
+    /// <summary>reF1nd 组筛选：include 正则（按节点名，如国旗）。</summary>
+    public string? Include { get; set; }
+    /// <summary>reF1nd 组筛选：exclude 正则。</summary>
+    public string? Exclude { get; set; }
+    /// <summary>reF1nd use_all_providers：纳入全部 provider 节点。</summary>
+    public bool UseAllProviders { get; set; }
+    /// <summary>loadbalance 策略（round-robin / consistent-hashing / sticky-sessions）。</summary>
+    public string? Strategy { get; set; }
 }
 
 public sealed class Profile
@@ -66,6 +79,9 @@ public sealed class SubscriptionEntry
 
     /// <summary>订阅自带的 dns 段原始 JSON。</summary>
     public string? DnsJson { get; set; }
+
+    /// <summary>订阅自带的 remote/local providers 原始 JSON 数组（reF1nd 订阅 Provider），原样透传。</summary>
+    public string? ProvidersJson { get; set; }
 
     public DateTimeOffset? LastUpdated { get; set; }
     public DateTimeOffset? LastUpdateAttempt { get; set; }

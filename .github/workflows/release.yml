@@ -68,9 +68,12 @@ jobs:
       - name: 下载 sing-box 核心进包（两个包都放）
         shell: pwsh
         run: |
-          $rel = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/latest"
+          # reF1nd 核心（WARP MASQUE / providers / loadbalance 等 fork 功能）；取最新 1.15 线发布（含 prerelease）
+          $rels = Invoke-RestMethod "https://api.github.com/repos/reF1nd/sing-box-releases/releases?per_page=20"
+          $rel = $rels | Where-Object { $_.tag_name -match '^v1\.15\..*-reF1nd$' } | Select-Object -First 1
+          if (-not $rel) { throw "未找到 reF1nd 1.15 线发布" }
           $asset = $rel.assets | Where-Object { $_.name -match 'windows-amd64\.zip$' } | Select-Object -First 1
-          if (-not $asset) { throw "未找到 sing-box windows-amd64 资产" }
+          if (-not $asset) { throw "未找到 reF1nd sing-box windows-amd64 资产" }
           Invoke-WebRequest $asset.browser_download_url -OutFile sb.zip
           Expand-Archive sb.zip -DestinationPath sb
           foreach ($dir in @('publish', 'publish-fd')) {

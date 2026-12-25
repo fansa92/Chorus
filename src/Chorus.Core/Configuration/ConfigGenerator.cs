@@ -65,9 +65,23 @@ public static partial class ConfigGenerator
         // 外层 selector 让用户能手动钉住某个节点；再点一次同一个节点就交还内核自动选。
         // 内层组用独立 tag（AutoInnerPrefix），避免与外层同名造成循环引用。
         // 路由规则引用的是外层组名（与原组名一致），所以分流不受影响。
+        // 先算出每个组的成员，空组（订阅组）会被跳过；引用空组的成员随后要剔除，
+        // 否则核心会报 dependency not found（地区组无节点时服务组引用它就是这种情况）
+        var membersByGroup = allGroups.ToDictionary(
+            g => g.Name,
+            g => ResolveGroupMembers(g, resolvableGroupNames, nodeTags));
+        var generatedGroupNames = new HashSet<string>(
+            allGroups.Where(g => membersByGroup[g.Name].Count > 0).Select(g => g.Name),
+            StringComparer.Ordinal)
+        { AutoGroupTag, SelectGroupTag };
+
         foreach (var group in allGroups)
         {
-            var members = ResolveGroupMembers(group, resolvableGroupNames, nodeTags);
+            var members = membersByGroup[group.Name]
+                .Where(m => nodeTags.Contains(m, StringComparer.Ordinal)
+                    || generatedGroupNames.Contains(m)
+                    || m is "direct" or "block")
+                .ToList();
             if (members.Count == 0)
             {
                 // 订阅组的成员可能全部失效（引用了不支持的协议或已下线的出口），
@@ -77,7 +91,11 @@ public static partial class ConfigGenerator
                 continue;
             }
 
-            if (group.Type == "urltest")
+            if (group.Type == "loadbalance")
+            {
+                outbounds.Add(BuildLoadBalance(group.Name, members, group));
+            }
+            else if (group.Type == "urltest")
             {
                 var innerTag = AutoInnerPrefix + group.Name;
                 outbounds.Add(BuildUrlTest(innerTag, members, group));
@@ -106,13 +124,19 @@ public static partial class ConfigGenerator
         if (!hasSelectGroup)
         {
             var selectorMembers = new List<string> { AutoGroupTag };
-            selectorMembers.AddRange(groupNames);
+            selectorMembers.AddRange(groupNames.Where(generatedGroupNames.Contains));
             selectorMembers.AddRange(nodeTags);
             outbounds.Add(BuildSelector(SelectGroupTag, selectorMembers, null));
         }
 
+        var endpoints = new JsonArray();
         foreach (var node in nodes)
-            outbounds.Add(BuildOutbound(node));
+        {
+            if (node.IsEndpoint && !string.IsNullOrWhiteSpace(node.RawJson))
+                endpoints.Add(BuildRaw(node));
+            else
+                outbounds.Add(BuildOutbound(node));
+        }
 
         outbounds.Add(new JsonObject { ["type"] = "direct", ["tag"] = "direct" });
         outbounds.Add(new JsonObject { ["type"] = "block", ["tag"] = "block" });
@@ -190,6 +214,28 @@ public static partial class ConfigGenerator
             },
         };
 
+        if (endpoints.Count > 0)
+            config["endpoints"] = endpoints;
+
+        // 订阅自带的 remote/local providers（reF1nd）原样透传
+        var providers = new JsonArray();
+        foreach (var sub in settings.EffectiveSubscriptions())
+        {
+            if (string.IsNullOrWhiteSpace(sub.ProvidersJson)) continue;
+            try
+            {
+                if (JsonNode.Parse(sub.ProvidersJson) is JsonArray arr)
+                    foreach (var item in arr)
+                        providers.Add(item?.DeepClone());
+            }
+            catch
+            {
+                // 损坏的 providers 片段不阻断生成
+            }
+        }
+        if (providers.Count > 0)
+            config["providers"] = providers;
+
         // 订阅自带的分流规则（规则集 / dns）在这里并入；引用不到的条目会被剔除
         var report = RoutingMerger.Apply(config, settings);
         return (config, report);
@@ -199,6 +245,16 @@ public static partial class ConfigGenerator
     public static List<string> ResolveGroupMembers(ProxyGroup group, IReadOnlyList<string> groupNames, IReadOnlyList<string> nodeTags)
     {
         var resolved = new List<string>();
+        // reF1nd 筛选：use_all_providers 纳入全部节点，include/exclude 正则按节点名过滤
+        // （inline provider 节点已展开为普通节点；remote provider 节点由核心在运行时纳入，
+        //   这里展开的是本地已知节点，组字段在生成时保留 use_all/include/exclude 给核心。）
+        if (group.UseAllProviders || group.Include is { Length: > 0 })
+        {
+            IEnumerable<string> pool = nodeTags;
+            if (group.Include is { Length: > 0 } include)
+                pool = pool.Where(n => SafeRegexMatch(n, include));
+            resolved.AddRange(pool);
+        }
         foreach (var token in group.Members)
         {
             if (string.IsNullOrWhiteSpace(token)) continue;
@@ -238,7 +294,22 @@ public static partial class ConfigGenerator
             }
             // 未匹配的 token 忽略
         }
-        return resolved.Distinct().ToList();
+        var result = resolved.Distinct().ToList();
+        if (group.Exclude is { Length: > 0 } exclude)
+            result = result.Where(n => !SafeRegexMatch(n, exclude)).ToList();
+        return result;
+    }
+
+    private static bool SafeRegexMatch(string value, string pattern)
+    {
+        try
+        {
+            return Regex.IsMatch(value, pattern);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>按名称去重（保留第一个），用于合并多个来源的策略组。</summary>
@@ -270,8 +341,17 @@ public static partial class ConfigGenerator
         return result;
     }
 
+    internal static JsonObject BuildRaw(NodeEntry n)
+    {
+        var raw = JsonNode.Parse(n.RawJson!) as JsonObject ?? new JsonObject();
+        raw["tag"] = n.Tag;
+        return raw;
+    }
+
     internal static JsonObject BuildOutbound(NodeEntry n)
     {
+        if (!string.IsNullOrWhiteSpace(n.RawJson))
+            return BuildRaw(n);
         var o = new JsonObject
         {
             ["tag"] = n.Tag,
@@ -399,6 +479,24 @@ public static partial class ConfigGenerator
         if (!string.IsNullOrWhiteSpace(n.Host))
             http["host"] = new JsonArray(n.Host.Split(',').Select(s => JsonValue.Create(s.Trim())).ToArray());
         return http;
+    }
+
+    private static JsonObject BuildLoadBalance(string tag, IReadOnlyList<string> members, ProxyGroup group)
+    {
+        var lb = new JsonObject
+        {
+            ["type"] = "loadbalance",
+            ["tag"] = tag,
+            ["outbounds"] = ToJsonArray(members),
+            ["strategy"] = group.Strategy is { Length: > 0 } st ? st : "round-robin",
+        };
+        if (group.Url is { Length: > 0 } u
+            && (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            lb["url"] = u;
+        if (group.Interval is { Length: > 0 } iv && GoDurationRegex().IsMatch(iv))
+            lb["interval"] = iv;
+        return lb;
     }
 
     private static JsonObject BuildSelector(string tag, IReadOnlyList<string> members, ProxyGroup? group)
