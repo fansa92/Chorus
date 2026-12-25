@@ -109,7 +109,7 @@ public class NetworkDiagnosticsTests
     }
 
     [Fact]
-    public async Task ProductionTransportSendsConnectToConfiguredProxyWithoutExternalRequest()
+    public async Task ProductionTransportSendsGetToConfiguredProxyWithoutExternalRequest()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
@@ -130,7 +130,7 @@ public class NetworkDiagnosticsTests
         var results = await Create(handler: NetworkDiagnostics.CreateProxyHandler)
             .RunAsync(Context with { MixedPort = port }, ct: timeout.Token);
 
-        Assert.Equal("CONNECT www.gstatic.com:443 HTTP/1.1", await accept);
+        Assert.Equal("GET http://www.gstatic.com/generate_204 HTTP/1.1", await accept);
         Assert.Equal(DiagnosticStatus.Failed, Item(results, "http").Status);
         Assert.Contains("不会直连回退", Item(results, "http").Advice);
     }

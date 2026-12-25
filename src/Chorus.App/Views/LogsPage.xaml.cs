@@ -161,8 +161,9 @@ public sealed partial class LogsPage : Page
     private void CopyOne_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: LogItem item }) return;
-        CopyToClipboard(item.ToPlainText());
-        Vm.ShowToast("已复制这一条");
+        Vm.ShowToast(CopyToClipboard(item.ToPlainText())
+            ? "已复制这一条"
+            : "复制失败：剪贴板被占用，请重试");
     }
 
     private void CopyAll_Click(object sender, RoutedEventArgs e)
@@ -173,19 +174,36 @@ public sealed partial class LogsPage : Page
             Vm.ShowToast("当前没有可复制的日志");
             return;
         }
-        CopyToClipboard(text);
-        Vm.ShowToast($"已复制 {Vm.Lines.Count} 条日志");
+        Vm.ShowToast(CopyToClipboard(text)
+            ? $"已复制 {Vm.Lines.Count} 条日志"
+            : "复制失败：剪贴板被占用，请重试");
     }
 
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var dir = Path.Combine(AppServices.DataDir, "logs");
-            Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, $"chorus-{DateTime.Now:yyyyMMdd-HHmmss}.log");
-            await File.WriteAllTextAsync(path, Vm.Snapshot());
-            Vm.ShowToast($"已导出到 {path}");
+            var text = Vm.Snapshot();
+            if (text.Length == 0)
+            {
+                Vm.ShowToast("当前没有可导出的日志");
+                return;
+            }
+            // 让用户自己选位置：之前默默写进 %LOCALAPPDATA%\Chorus\logs，
+            // 提示一闪而过根本找不到文件
+            var picker = new Windows.Storage.Pickers.FileSavePicker
+            {
+                SuggestedFileName = $"chorus-{DateTime.Now:yyyyMMdd-HHmmss}",
+                DefaultFileExtension = ".log",
+            };
+            picker.FileTypeChoices.Add("日志文件", [".log", ".txt"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(
+                picker, WinRT.Interop.WindowNative.GetWindowHandle(AppServices.MainWindow!));
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) return;
+            await File.WriteAllTextAsync(
+                file.Path, text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            Vm.ShowToast($"已导出到 {file.Path}");
         }
         catch (Exception ex)
         {
@@ -193,10 +211,20 @@ public sealed partial class LogsPage : Page
         }
     }
 
-    private static void CopyToClipboard(string text)
+    private static bool CopyToClipboard(string text)
     {
-        var package = new DataPackage();
-        package.SetText(text);
-        Clipboard.SetContent(package);
+        try
+        {
+            var package = new DataPackage();
+            package.SetText(text);
+            Clipboard.SetContent(package);
+            // 不 Flush 的话内容归本进程所有，应用一关/切走粘贴就没了
+            Clipboard.Flush();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
