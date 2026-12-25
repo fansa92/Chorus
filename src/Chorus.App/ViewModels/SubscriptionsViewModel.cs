@@ -759,7 +759,12 @@ public partial class SubscriptionsViewModel : ObservableObject
     /// </summary>
     private static async Task<(bool Ok, string Note)> ApplyAsync()
     {
-        if (!AppServices.Runner.IsRunning) return (true, "启动核心后生效。");
+        if (!AppServices.Runner.IsRunning)
+        {
+            // 核心没跑也要让策略组页换成新配置的组（只读），否则看起来像没切换
+            _ = AppServices.ProxiesVm.RefreshAsync();
+            return (true, "启动核心后生效。");
+        }
         try
         {
             await AppServices.Runner.StopAsync();

@@ -32,6 +32,7 @@ public partial class ProxiesViewModel : ObservableObject
     // 所有策略组（含被搜索过滤隐藏的），用于保留测速结果
     private readonly List<ProxyGroupViewModel> _allGroups = [];
     private bool _refreshing;
+    private bool _refreshPending; // 刷新进行中又来了新请求（切配置重启）：跑完补一次，别吞掉
     private int _lastProxyCount;
     private string _lastConfigLabel = "全部订阅合并";
 
@@ -295,7 +296,13 @@ public partial class ProxiesViewModel : ObservableObject
 
     public async Task RefreshAsync()
     {
-        if (_refreshing) return; // 连点刷新 / 页面重复进入时只跑一次
+        if (_refreshing)
+        {
+            // 不能直接吞掉：切配置时旧刷新可能正读着旧核心/旧快照，
+            // 吞掉这次请求策略组就停在旧配置上。标记待补，当前轮结束立刻再跑
+            _refreshPending = true;
+            return;
+        }
         if (!AppServices.Runner.IsRunning)
         {
             Ui.Post(RestoreSnapshot);
@@ -348,6 +355,11 @@ public partial class ProxiesViewModel : ObservableObject
         finally
         {
             _refreshing = false;
+            if (_refreshPending)
+            {
+                _refreshPending = false;
+                _ = RefreshAsync();
+            }
         }
     }
 
@@ -493,6 +505,15 @@ public partial class ProxiesViewModel : ObservableObject
     private void RestoreSnapshot()
     {
         var snapshot = AppServices.ProxySnapshots.Load();
+        var active = AppServices.Settings.ActiveSubscription();
+        var configLabel = active is null ? "全部订阅合并" : $"配置「{active.Name}」";
+        if (snapshot is not null
+            && !string.Equals(snapshot.Source, configLabel, StringComparison.Ordinal))
+        {
+            // 切了配置但核心没在跑：快照还是旧配置的，按当前设置重建组列表
+            RestoreFromSettings(configLabel);
+            return;
+        }
         if (snapshot is null)
         {
             FromCache = false;
@@ -532,6 +553,49 @@ public partial class ProxiesViewModel : ObservableObject
             : _allGroups.FirstOrDefault(g => g.Name == previousGroupName) ?? _allGroups.FirstOrDefault());
         ApplyFilter();
         StatusText = $"核心未运行 · 上次加载 {_allGroups.Count} 组（{snapshot.SavedAt.ToLocalTime():MM-dd HH:mm}）· 只读";
+    }
+
+/// <summary>核心未运行且快照属于旧配置时，按当前设置（生效订阅的组/节点）重建只读组列表。</summary>
+    private void RestoreFromSettings(string configLabel)
+    {
+        var previousGroupName = SelectedGroup?.Name;
+        _allGroups.Clear();
+        try
+        {
+            var nodeTypes = AppServices.Settings.EffectiveNodes()
+                .GroupBy(n => n.Name, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Type, StringComparer.Ordinal);
+            foreach (var group in AppServices.Settings.EffectiveGroups())
+            {
+                var isAuto = group.Type.Equals("urltest", StringComparison.OrdinalIgnoreCase)
+                             || group.Type.Equals("loadbalance", StringComparison.OrdinalIgnoreCase);
+                var rawType = isAuto ? "Selector" : "Selector";
+                var selected = !string.IsNullOrWhiteSpace(group.Default)
+                    ? group.Default
+                    : group.Members.FirstOrDefault() ?? "";
+                var gvm = new ProxyGroupViewModel(group.Name, rawType) { SelectedName = selected };
+                gvm.SetAutoInfo(isAuto, ConfigGenerator.AutoInnerPrefix + group.Name, "");
+                var members = group.Members.Select(name => new ProxyMemberViewModel(gvm, name)
+                {
+                    ProtocolType = nodeTypes.TryGetValue(name, out var t) ? t : "",
+                    IsSelected = name == selected,
+                }).ToList();
+                gvm.SetMembers(members);
+                _allGroups.Add(gvm);
+            }
+        }
+        catch
+        {
+            // 设置损坏时给空列表，下面状态文字会说明
+        }
+
+        FromCache = true;
+        IsLoading = false;
+        SelectGroup(previousGroupName is null
+            ? _allGroups.FirstOrDefault()
+            : _allGroups.FirstOrDefault(g => g.Name == previousGroupName) ?? _allGroups.FirstOrDefault());
+        ApplyFilter();
+        StatusText = $"核心未运行 · {configLabel} · {_allGroups.Count} 个策略组（只读，启动核心后刷新）";
     }
 
     /// <summary>把当前组与节点（含选中项、测速结果）写成快照，供核心停止后展示。</summary>

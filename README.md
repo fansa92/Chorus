@@ -57,6 +57,7 @@ DNS 服务器与 DNS 规则：
 **核心**
 
 - 启动 / 停止 sing-box 核心，启动前自动 `sing-box check` 校验配置
+- 核心异常退出后按 2s → 5s → 15s 退避自动重启（最多 3 次，稳定运行 60 秒或手动启停后清零），最后一行 FATAL 原因直接显示在状态栏
 - 内置 `--start` 参数：带该参数启动时自动拉起核心（开机自启 / 脚本化启动用）
 - 托盘图标：关闭到托盘、托盘退出、单实例
 
@@ -64,7 +65,7 @@ DNS 服务器与 DNS 规则：
 
 - 左侧导航：仪表盘 / 策略组 / 规则 / 订阅 / 日志 / 设置
 - 仪表盘卡片：运行开关（显示运行时长）、**流量统计**（实时上传/下载速度 + 曲线 + 累计流量，一张卡说完）、**内核内存**（核心进程工作集，每 2 秒采样，给均值与峰值 + 走势）、**内网信息**（本机各网卡的 IPv4 / IPv6 地址一张卡说完，VPN / TUN / Hyper-V 等虚拟网卡单独标注）、**网络检测**（经当前代理端口测出口 IP / 地区 / 运营商 / 延迟，并按国家代码显示国旗，可一键重测；**核心没开也能测**——走直连探测，不再有「未开启内核」的空白提示）、出站模式（规则 / 全局 / 直连，经 Clash API 实时切换）、活动连接（含一键断开全部）、快捷开关（系统代理 / TUN / 允许局域网）
-- 多源 IP 查询：依次尝试 ip-api.com → ipwho.is → ipinfo.io → ip.im → iplark.com → ifconfig.co；全部不可用时退回**本地 GeoIP 段表**（内置常用 CIDR，最长前缀匹配）并标注来源，卡片上会显示实际用的是哪个源
+- 多源 IP 查询：ip-api.com、ipwho.is、ipinfo.io、ip.im、iplark.com、ifconfig.co **并行竞速**，第一个成功即采用（单源超时 10 秒）；全部不可用时退回**本地 GeoIP 段表**（内置常用 CIDR，最长前缀匹配）并标注来源，卡片上会显示实际用的是哪个源
 - 主题：浅色 / 深色 / 跟随系统三档，设置里改、立即生效（含托盘与弹层）
 - 语言：跟随系统 / 简体中文 / English，内置轻量字符串表，改完立即切换
 - 提示条（信息 / 警告 / 错误）几秒后自动消失（4 / 6 / 8 秒），也可以手动关掉
@@ -89,12 +90,14 @@ DNS 服务器与 DNS 规则：
 - **选择当前使用的配置**：点卡片即切换，只有选中的那份参与生成配置（节点、策略组、以及它自带的 route/dns 都跟着换），手动节点始终附加；未选择时退回「全部合并」的旧行为
 - 订阅自带的 `route` / `dns`（含远程规则集）会合并进生成的配置：校验出站与规则集引用、剔除悬空项、修好 `dns.final` 与 `route.default_domain_resolver`，去掉订阅里的 `clash_mode` 内置规则避免与 Chorus 自己的冲突
 - 支持手动粘贴分享链接（`ss` / `vmess` / `vless` / `trojan` / `hysteria2` / `anytls`）与 sing-box 原生 JSON 订阅
+- sing-box JSON 订阅的顶层 `endpoints`（MASQUE / OpenVPN / IKEv2 / OpenConnect 等）与 inline `providers` 会展开为节点，未知协议以原始 JSON 保留、生成时原样输出，`detour` 链式代理不断；remote / local provider 原样透传。订阅里不认识的顶层段（`http_clients` / `certificate_providers` / `services` / 额外 inbounds 等）也会保存并带入生成配置
+- 支持 `clash://` 与 `sing-box://` 深链导入（`install-config?url=&name=`）；协议已被其他客户端占用时不抢注
 - 拉取 UA 可配置（默认 `sing-box`，订阅转换服务据此返回 sing-box JSON 或 Clash YAML）
 - 拉取容错链：**核心代理 → 多 DNS 取并集 + IP 竞速 → 普通直连兜底**。竞速会并发查询系统 DNS 与 223.5.5.5 / 119.29.29.29 / 9.9.9.9 / 8.8.8.8，合并去重后对每个 IP 并发做 TCP（HTTPS 则带 SNI 做 TLS 握手）探测，取最快可用的那个并用 `SocketsHttpHandler.ConnectCallback` 钉住 IP 请求（SNI / 证书校验照常，规避 DNS 污染与部分 CDN 边缘 IP 被墙）
 
 **策略组**
 
-- sing-box JSON 订阅里的 `selector` / `urltest` 策略组自动导入；仪表盘默认生成「🚀 节点选择」（手动）与「♻️ 自动选择」（urltest）
+- sing-box JSON 订阅里的 `selector` / `urltest` / `loadbalance` 策略组自动导入，支持 `use_all_providers` 与 `include` / `exclude` 正则筛选（地区组可按国旗正则自动匹配）；仪表盘默认生成「🚀 节点选择」（手动）与「♻️ 自动选择」（urltest）
 - **自动测速组也能手动选节点**：`urltest` 出站本身没有选择接口（Clash API 对 URLTest 组的 `PUT` 会返回 `Must be a Selector`），Chorus 在生成配置时给它套了一层 selector 包装（外层沿用原组名，内层是 `◈ 自动·<组名>` 的 urltest），于是自动组可以像手动组一样点节点**临时钉住**；再点一次同一节点（或点信息条的「交还内核自动选择」）即取消钉住，交还内核按延迟自动选择。钉住的选择写进 `settings.json` 的 `AutoGroupPicks`，重启后依然保持
 - **策略组自定义（参考 Bettbox 代理页「自定义」）**：策略组页标题栏的「自定义」按钮打开组开关面板，不想要的组直接关掉——关掉的组不会写进生成的配置（`settings.json` 的 `DisabledGroups`），也从所有 selector 的成员里移除；第一个非 GLOBAL 组、GLOBAL、MATCH 指向的组锁定不可关。保存时重新校验配置，失败自动回滚
   - 控件对应关系（Bettbox 是 Flutter，WinUI 3 没有一一对应的组件）：Bettbox 的 `AdaptiveSheetScaffold` 自适应底部弹层 → Chorus 用 `ContentDialog` 承载；Bettbox 的 `CommonCard` → `Border` + 卡片背景画刷；Bettbox 的 `ListTile` → `Grid` 左标题右开关；Bettbox 的 `Switch` → `ToggleSwitch`。面板内容用纯代码逐行生成（`StackPanel` + `ScrollViewer`），不用 `ListView` + `DataTemplate`——WinUI 3 的 `DataTemplate` 无法纯代码装载内容（`LoadContent` 非虚拟化、`SetContentPresenter` 不存在），而策略组数量通常只有几十个，一次生成完全够用
@@ -104,6 +107,13 @@ DNS 服务器与 DNS 规则：
   - **嵌套引用其他策略组（在组里选择「节点组」）**
   - `"*"` 展开为全部节点
   - 通配符按节点名筛选（如 `*香港*`）
+
+**高级（设置页）**
+
+- 自定义策略组 / 自定义规则（process / domain / domain_suffix / domain_keyword / ip_cidr）/ 自定义 DNS 的文本行编辑器，不用再手写 `settings.json`
+- 覆写配置：填一段 JSON，生成配置的最后一步深合并覆盖任意字段（对象递归、数组整体替换），解析失败忽略、不阻断启动
+- 配置导入 / 导出 / 备份（导入先校验能解析才覆盖，导入后退出重启生效）
+- 「规则集经代理下载」开关：远程规则集可改走「🚀 节点选择」下载，解决冷启动直连下不到规则集导致核心起不来的问题
 
 **系统集成**
 
@@ -121,8 +131,8 @@ DNS 服务器与 DNS 规则：
 | UI | WinUI 3 / Windows App SDK 1.8 |
 | MVVM | CommunityToolkit.Mvvm 8.4 |
 | 托盘 | H.NotifyIcon.WinUI |
-| 核心 | sing-box ≥ 1.12（CI 打包最新稳定版，位于 `core\sing-box.exe`） |
-| 测试 | xUnit（304 个用例，`Chorus.Core` 跨平台可跑） |
+| 核心 | reF1nd sing-box 1.15 线（CI 从 `reF1nd/sing-box-releases` 打包最新 1.15 发布，含 prerelease，位于 `core\sing-box.exe`；WARP MASQUE / providers / loadbalance 等为 reF1nd fork 功能，官方核心不认这些字段） |
+| 测试 | xUnit（321 个用例，`Chorus.Core` 跨平台可跑） |
 
 ## 目录结构
 
@@ -178,7 +188,7 @@ Chorus/
 
 ## 用户使用说明
 
-1. 从 [Releases](https://github.com/fansa92/Chorus/releases) 下载并解压（**都已内置官方 sing-box 核心**，位于 `core\sing-box.exe`，构建时自动打包最新稳定版），按需选一个：
+1. 从 [Releases](https://github.com/fansa92/Chorus/releases) 下载并解压（**都已内置 reF1nd sing-box 1.15 线核心**，位于 `core\sing-box.exe`，构建时自动打包该线最新发布），按需选一个：
    - `Chorus-win-x64.zip` —— **自包含**，什么都不用装，解压即用（压缩包约 115 MB）
    - `Chorus-win-x64-framework-dependent.zip` —— **框架依赖**，压缩包更小（约 80 MB），但需要先装 [.NET 10 运行时（桌面运行时 · x64）](https://dotnet.microsoft.com/download/dotnet/10.0)
 
@@ -188,7 +198,7 @@ Chorus/
 4. 也可以在设置页手动粘贴分享链接补充节点；手动节点会附加到当前选中的订阅上。
 5. 设置与节点保存在 `%LOCALAPPDATA%\Chorus\settings.json`（**不在安装目录里**，升级/换包不会把订阅信息带进发布包；卸载时删掉该目录即可清干净），日志在 `%LOCALAPPDATA%\Chorus\crash.log`（异常才写）。
 6. 想换核心版本：替换 `core\sing-box.exe`，或把新版放到 `%LOCALAPPDATA%\Chorus\core\`（优先读便携目录）。
-   注意：应用要求 sing-box **1.12 或更高版本**（配置使用新版 DNS 服务器格式；CI 打包时自动下载最新稳定版）。
+   注意：含 WARP MASQUE 前置、`providers`、`loadbalance`、正则筛选组的订阅（如 tg1-sb）必须用 **reF1nd 1.15 线核心**，换成官方核心会因未知字段检查失败；普通订阅对核心的要求是 sing-box 1.12 或更高版本。
 
 ### 托盘与开机自启
 
@@ -256,7 +266,7 @@ Chorus/
 
 ### TUN 模式
 
-TUN 需要管理员权限。当前版本请以管理员身份运行应用后启用；正规提权方案（helper 进程 / Windows 服务）在路线图中。
+TUN 需要管理员权限。请以管理员身份运行应用后启用。
 
 ## 已知限制
 
@@ -268,8 +278,8 @@ TUN 需要管理员权限。当前版本请以管理员身份运行应用后启�
 
 - [ ] 核心自动下载/更新（GitHub Releases）；断网检测
 - [x] 连接管理页（Clash API `/connections`）
-- [ ] 策略组 UI 编辑器（当前是 JSON）
-- [ ] TUN 提权服务模式；MSIX 打包
+- [x] 策略组 / 规则 / DNS 编辑器（设置页「高级」，文本行格式）
+- [ ] MSIX 打包
 
 ## License
 
